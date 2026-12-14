@@ -112,6 +112,10 @@ extern int8_t dt_itu;
 freq_t dt_band_lo(int b);
 freq_t dt_band_hi(int b);
 freq_t dt_band_center(int b);
+#define DT_BAND_CUSTOM    DT_BAND_COUNT        // limits typed in (nanovna.h)
+extern freq_t dt_custom_lo, dt_custom_hi;
+void dt_band_view(int b, freq_t *start, freq_t *stop);
+const char *dt_band_name(int b);
 void dt_mode_apply(void);
 void dt_itu_apply(int region);
 typedef struct { uint8_t flags; float delay; float loss_lo, loss_hi; freq_t f_lo, f_hi; } dt_cable_t;
@@ -179,14 +183,25 @@ static uint32_t checksum(const void *p, uint32_t len) {
   return v;
 }
 
+// The Custom band's limits sit right after the config, in the same sector and written with it,
+// so config_t (and everyone's settings) stay as they were. Older firmware just leaves them out.
+#define DT_CUSTOM_MAGIC 0x444E4243u                 // "CBND"
+#define DT_CUSTOM_ADDR  (CONFIG_ADDR + ((sizeof(config_t) + 3) & ~3u))
 static int config_save(void) {
   config.magic = FV2_MAGIC;
   config.checksum = checksum(&config, offsetof(config_t, checksum));
-  return flash2_erase(CONFIG_ADDR, FLASH2_SECTOR) && flash2_write(CONFIG_ADDR, &config, sizeof config) ? 0 : -1;
+  if (!flash2_erase(CONFIG_ADDR, FLASH2_SECTOR) || !flash2_write(CONFIG_ADDR, &config, sizeof config)) return -1;
+  if (dt_custom_hi) {
+    uint32_t r[3] = {DT_CUSTOM_MAGIC ^ dt_custom_lo ^ dt_custom_hi, dt_custom_lo, dt_custom_hi};
+    if (!flash2_write(DT_CUSTOM_ADDR, r, sizeof r)) return -1;
+  }
+  return 0;
 }
 static void config_load(void) {
   const config_t *c = (const config_t *)CONFIG_ADDR;
   if (c->magic == FV2_MAGIC && c->checksum == checksum(c, offsetof(config_t, checksum))) config = *c;
+  const uint32_t *r = (const uint32_t *)DT_CUSTOM_ADDR;
+  if (r[0] == (DT_CUSTOM_MAGIC ^ r[1] ^ r[2]) && r[1] < r[2]) { dt_custom_lo = r[1]; dt_custom_hi = r[2]; }
 }
 
 static const properties_t *get_properties(int id) {

@@ -72,6 +72,12 @@ static const struct { uint8_t band, region; freq_t lo, hi; } dt_edge_ov[] = {
 
 freq_t dt_target_freq = 0;   // 0 = use sweep center
 int8_t dt_band = -1;         // -1 = no band preset
+#ifdef DT_BAND_CUSTOM
+freq_t dt_custom_lo, dt_custom_hi;   // Lite's Custom band (0 = not set yet)
+#define DT_BAND_BAD(b) ((b) < 0 || (b) > DT_BAND_CUSTOM)
+#else
+#define DT_BAND_BAD(b) ((b) < 0 || (b) >= DT_BAND_COUNT)
+#endif
 int8_t dt_mode = DT_MODE_BAND;
 int8_t dt_itu = DT_ITU_R2;
 
@@ -197,6 +203,9 @@ static int dt_itu_table(void) {
 }
 
 freq_t dt_band_lo(int b) {
+#ifdef DT_BAND_CUSTOM
+  if (b == DT_BAND_CUSTOM) return dt_custom_lo;
+#endif
   if (b < 0 || b >= DT_BAND_COUNT) return 0;
   for (unsigned i = 0; i < sizeof dt_edge_ov / sizeof dt_edge_ov[0]; i++)
     if (dt_edge_ov[i].band == (uint8_t)b && dt_edge_ov[i].region == (uint8_t)dt_itu)
@@ -205,12 +214,19 @@ freq_t dt_band_lo(int b) {
 }
 
 freq_t dt_band_hi(int b) {
+#ifdef DT_BAND_CUSTOM
+  if (b == DT_BAND_CUSTOM) return dt_custom_hi;
+#endif
   if (b < 0 || b >= DT_BAND_COUNT) return 0;
   for (unsigned i = 0; i < sizeof dt_edge_ov / sizeof dt_edge_ov[0]; i++)
     if (dt_edge_ov[i].band == (uint8_t)b && dt_edge_ov[i].region == (uint8_t)dt_itu)
       return dt_edge_ov[i].hi;
   return dt_bands[b].hi;
 }
+
+#ifdef DT_BAND_CUSTOM
+const char *dt_band_name(int b) { return b == DT_BAND_CUSTOM ? "Custom" : dt_bands[b].name; }
+#endif
 
 freq_t dt_band_center(int b) {
   freq_t lo = dt_band_lo(b), hi = dt_band_hi(b);
@@ -226,9 +242,12 @@ void dt_itu_apply(int region) {
 }
 
 freq_t dt_mode_target(int band, int mode) {
-  if (band < 0 || band >= DT_BAND_COUNT) return 0;
+  if (DT_BAND_BAD(band)) return 0;
   if (mode <= DT_MODE_BAND || mode >= DT_MODE_COUNT)
     return dt_band_center(band);
+#ifdef DT_BAND_CUSTOM
+  if (band == DT_BAND_CUSTOM) return 0;          // no band plan: the centre only
+#endif
   return dt_mode_hz[dt_itu_table()][band][mode - 1];
 }
 
@@ -578,7 +597,7 @@ float dt_coaxtest_z0(dt_cable_t *c) {
 }
 
 int dt_band_cal_slot(int b) {
-  if (b < 0 || b >= DT_BAND_COUNT) return -1;
+  if (DT_BAND_BAD(b) || !dt_band_hi(b)) return -1;   // (a Custom band not set yet)
   return dt_find_cal_slot(dt_band_lo(b), dt_band_hi(b));
 }
 
@@ -744,15 +763,34 @@ int dt_cal_repair(void) {
 }
 #endif // !DT_V2
 
+// The sweep a band is shown with: half a band each side, within what the unit sweeps
+// (a Custom band can be typed close to either end). Lite's Custom calibration covers this.
+void dt_band_view(int b, freq_t *start, freq_t *stop) {
+  freq_t lo = dt_band_lo(b), hi = dt_band_hi(b);
+  freq_t margin = (hi - lo) / 2;
+  *start = lo < FREQUENCY_MIN + margin ? FREQUENCY_MIN : lo - margin;
+  *stop  = hi > FREQUENCY_MAX - margin ? FREQUENCY_MAX : hi + margin;
+}
+
 // Returns saved slot that was loaded, or -1 if none matched
 int dt_select_band(int b) {
-  if (b < 0 || b >= DT_BAND_COUNT) return -1;
-  freq_t lo = dt_band_lo(b), hi = dt_band_hi(b);
-  freq_t margin = (hi - lo) / 2;                     // show half a band each side
-  freq_t start = lo - margin, stop = hi + margin;
+  if (DT_BAND_BAD(b) || !dt_band_hi(b)) return -1;
+  freq_t lo = dt_band_lo(b), hi = dt_band_hi(b), start, stop;
+  dt_band_view(b, &start, &stop);
   // Prefer a slot covering the whole view, then one covering at least the band
   int slot = dt_find_cal_slot(start, stop);
-  if (slot < 0) slot = dt_find_cal_slot(lo, hi);
+  if (slot < 0) {
+    slot = dt_find_cal_slot(lo, hi);
+#ifdef DT_BAND_CUSTOM
+    // Sweep only what that calibration covers. Past its ends the readings would use its end
+    // points' correction, and be wrong (a Custom band can sit near a calibration's edge).
+    const properties_t *p = slot >= 0 ? get_properties(slot) : NULL;
+    if (p) {
+      if (start < p->_cal_frequency0) start = p->_cal_frequency0;
+      if (stop  > p->_cal_frequency1) stop  = p->_cal_frequency1;
+    }
+#endif
+  }
   DT_LOG("band %d slot %d", b, slot);
   if (slot >= 0) load_properties(slot);
   else cal_status &= ~CALSTAT_APPLY;                 // a calibration for another range would be wrong here: show NO CAL

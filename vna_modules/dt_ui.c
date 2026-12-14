@@ -165,6 +165,9 @@ static const struct { const char *name, *span; uint8_t first, count; } dt_groups
   {"Other services", "Air \x80 Marine \x80 GMRS \x80 CB", DT_BAND_SVC_FIRST, DT_BAND_COUNT - DT_BAND_SVC_FIRST},
 };
 #define DT_GROUPS 4
+// The BANDS list: the groups, then Custom (a band with limits typed in)
+#define DT_GROUP_CUSTOM DT_GROUPS
+enum { DT_KP_TUNE, DT_KP_TARGET, DT_KP_LO, DT_KP_HI };   // Tune Mode, TARGET, Custom START, STOP
 
 #define DT_MULTI_MAX 10
 static struct {
@@ -209,7 +212,8 @@ static struct {
   float tune_swr, tune_r, tune_x, tune_best;
   // frequency keypad (Tune Mode, and Antenna Check's TARGET)
   char kp[DT_KP_LEN + 1];
-  uint8_t kp_target;                   // the keypad was opened from Antenna Check, to type the TARGET (issue #68)
+  uint8_t kp_target;                   // DT_KP_*: what the keypad is typing (TARGET: issue #68)
+  freq_t kp_lo;                        // Custom band: the START typed, while STOP is
   const char *kp_err;
 } U;
 
@@ -264,11 +268,7 @@ static const char *dt_slot_name(int slot) {
   return buf;
 }
 
-static void dt_view_range(int b, freq_t *lo, freq_t *hi) {
-  freq_t m = (dt_band_hi(b) - dt_band_lo(b)) / 2;
-  *lo = dt_band_lo(b) - m;
-  *hi = dt_band_hi(b) + m;
-}
+static void dt_view_range(int b, freq_t *lo, freq_t *hi) { dt_band_view(b, lo, hi); }
 
 static void dt_tune_leave(void);
 static int dt_sd_restore(uint8_t mark);
@@ -348,7 +348,7 @@ static uint16_t dt_saved_sum(const dt_saved_t *r) {
 }
 
 static bool dt_saved_ok(const dt_saved_t *r) {
-  return r->magic == DT_SAVED_MAGIC && r->check == dt_saved_sum(r) && r->band < DT_BAND_COUNT &&
+  return r->magic == DT_SAVED_MAGIC && r->check == dt_saved_sum(r) && r->band <= DT_BAND_CUSTOM &&
          r->curve_n <= DT_CURVE_MAX;
 }
 
@@ -502,14 +502,14 @@ static void dt_build_model(void) {
     M.screen = DT_SCR_MENU; M.title = "MAIN MENU"; M.numbered = 1;
     M.cal = dt_cal_state();
     for (int i = 0; i < M_COUNT; i++) M.items[i].label = labels[i];
-    M.items[M_CHECK].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    M.items[M_CHECK].value = dt_band >= 0 ? dt_band_name(dt_band) : NULL;
     M.items[M_MULTI].value = dt_groups[U.multi_group].name;
     M.items[M_TUNE].value = "one freq";
     M.items[M_CABLE].value = dt_vf_on() ? "Custom" : dt_coax[DT_COAX_IDX].name;
     { static char cnt[10]; int n = dt_saved_count();
       if (n) { char *p = dt_fmt_uint(cnt, n); strcpy(p, " saved"); M.items[M_SAVED].value = cnt; }
       else M.items[M_SAVED].value = "none"; }
-    M.items[M_SWR].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    M.items[M_SWR].value = dt_band >= 0 ? dt_band_name(dt_band) : NULL;
     M.items[M_ADV].value = "charts, coax";
     M.items[M_CAL].value = !any_cal ? "START HERE" : dt_cal_state() == 1 ? "OK" : "NEEDED";
     M.items[M_CAL].value_good = any_cal && dt_cal_state() == 1;
@@ -530,7 +530,7 @@ static void dt_build_model(void) {
     M.screen = DT_SCR_MENU; M.title = "ADVANCED"; M.numbered = 1;
     M.cal = dt_cal_state();
     for (int i = 0; i < A_COUNT; i++) M.items[i].label = labels[i];
-    M.items[A_SMITH].value = M.items[A_RX].value = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    M.items[A_SMITH].value = M.items[A_RX].value = dt_band >= 0 ? dt_band_name(dt_band) : NULL;
     M.items[A_COAXT].value = "Z0, VF";
     M.n_items = A_COUNT;
     M.note = dt_adv_notes[U.sel < A_COUNT ? U.sel : 0];
@@ -539,7 +539,7 @@ static void dt_build_model(void) {
   }
   case V_CHECK: {
     M.screen = DT_SCR_CHECK; M.title = "ANTENNA CHECK";
-    M.band = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    M.band = dt_band >= 0 ? dt_band_name(dt_band) : NULL;
     M.cal = dt_cal_state();
     M.uncal = !dt_cal_ok();
     const dt_saved_t *ref = U.cmp_seq ? dt_saved_find(U.cmp_seq) : NULL;
@@ -605,8 +605,17 @@ static void dt_build_model(void) {
   case V_GROUPS:
     M.screen = DT_SCR_LIST; M.title = "BANDS";
     for (int i = 0; i < DT_GROUPS; i++) { M.items[i].label = dt_groups[i].name; M.items[i].value = dt_groups[i].span; }
-    M.n_items = DT_GROUPS;
-    M.note = "Pick a group, then a band. Bands without a calibration go straight to the calibration steps.";
+    { static char span[24];                        // Custom: its limits, or how to set them
+      M.items[DT_GROUP_CUSTOM].label = "Custom";
+      if (!dt_custom_hi) M.items[DT_GROUP_CUSTOM].value = "type limits";
+      else {
+        char *p = dt_fmt_uint(span, dt_custom_lo / 1000); *p++ = '\x83';
+        p = dt_fmt_uint(p, dt_custom_hi / 1000); strcpy(p, " kHz");
+        M.items[DT_GROUP_CUSTOM].value = span;
+      } }
+    M.n_items = DT_GROUPS + 1;
+    M.note = U.sel == DT_GROUP_CUSTOM ? "Any band you like: type where it starts and stops. Calibrate it with This band only if nothing covers it."
+                                      : "Pick a group, then a band. Bands without a calibration go straight to the calibration steps.";
     dt_set_keys(dt_band >= 0 ? "BACK" : "MENU", "UP", "DOWN", "SELECT");
     break;
   case V_BANDS: {
@@ -634,7 +643,7 @@ static void dt_build_model(void) {
 #endif
 #endif
     M.n_items = DT_CAL_PRESETS;
-    if (dt_band >= 0) { M.items[DT_CAL_PRESETS].label = "This band only"; M.items[DT_CAL_PRESETS].value = dt_bands[dt_band].name; M.n_items = DT_CAL_PRESETS + 1; }
+    if (dt_band >= 0) { M.items[DT_CAL_PRESETS].label = "This band only"; M.items[DT_CAL_PRESETS].value = dt_band_name(dt_band); M.n_items = DT_CAL_PRESETS + 1; }
     M.note = "You need the OPEN, SHORT and LOAD from the kit. Takes about a minute, and every band in the range is then ready to measure.";
     dt_set_keys("MENU", "UP", "DOWN", "START");
     break;
@@ -749,7 +758,7 @@ static void dt_build_model(void) {
     static const char *const titles[DT_CHART_COUNT] = {"SWR CHART", "SMITH CHART", "R + jX CHART"};
     M.screen = DT_SCR_CHART; M.title = titles[U.chart];
     M.chart = U.chart;
-    M.band = dt_band >= 0 ? dt_bands[dt_band].name : NULL;
+    M.band = dt_band >= 0 ? dt_band_name(dt_band) : NULL;
     M.cal = dt_cal_state();
     M.f0 = frequency0; M.f1 = frequency1;
     if (dt_band >= 0) { M.band_lo = dt_band_lo(dt_band); M.band_hi = dt_band_hi(dt_band); }
@@ -797,7 +806,7 @@ static void dt_build_model(void) {
     M.cab_feet = !(DT_CFG_FLAGS & DT_FLAG_METRES);
     M.cab_loss_hf = U.cab_loss_hf; M.cab_loss_vhf = U.cab_loss_vhf;
     if (U.cab_band >= 0 && U.cab_loss_band >= 0) {
-      M.cab_band = dt_bands[U.cab_band].name; M.cab_loss_band = U.cab_loss_band;
+      M.cab_band = dt_band_name(U.cab_band); M.cab_loss_band = U.cab_loss_band;
       M.cab_band_hf = dt_band_hi(U.cab_band) < 45000000;
     }
     M.coax_open = U.cab_pick && !U.vf_edit;
@@ -861,10 +870,11 @@ static void dt_build_model(void) {
     break;
   }
   case V_KEYPAD:
-    M.screen = DT_SCR_KEYPAD; M.title = U.kp_target ? "ENTER TARGET" : "ENTER FREQUENCY";
+    { static const char *const title[4] = {"ENTER FREQUENCY", "ENTER TARGET", "CUSTOM: START", "CUSTOM: STOP"};
+      M.screen = DT_SCR_KEYPAD; M.title = title[U.kp_target & 3]; }
     M.kp_text = U.kp;
     M.kp_err = U.kp_err;
-    if (U.kp_target) dt_set_keys("BACK", "RESET", "kHz", "MHz");      // RESET: the target back to the MODE's frequency
+    if (U.kp_target == DT_KP_TARGET) dt_set_keys("BACK", "RESET", "kHz", "MHz");      // RESET: the target back to the MODE's frequency
     else             dt_set_keys("BACK", "kHz", "MHz", NULL);
     break;
   case V_SAVED: {
@@ -874,7 +884,7 @@ static void dt_build_model(void) {
     for (int i = 0; i < n; i++) {
       const dt_saved_t *r = &DT_SAVED_AREA[i];
       char *p = lbl[i]; *p++ = '#'; p = dt_fmt_uint(p, r->seq); *p++ = ' '; *p++ = ' ';
-      strcpy(p, dt_bands[r->band].name);
+      strcpy(p, dt_band_name(r->band));
       M.items[i].label = lbl[i];
       dt_saved_text(dt_multi_txt[i], r);
       M.items[i].value = dt_multi_txt[i];
@@ -1022,7 +1032,7 @@ void dt_ui_start(void) {
   dt_ui_enter();
   // Power up on the last band used, if its calibration is still there
   int b = (int)DT_BAND_NUM - 1;
-  if (b >= 0 && b < DT_BAND_COUNT && dt_band_cal_slot(b) >= 0) {
+  if (b >= 0 && b <= DT_BAND_CUSTOM && dt_band_cal_slot(b) >= 0) {
     dt_select_band(b);
     dt_go(V_CHECK, 0);
   }
@@ -1041,7 +1051,7 @@ static void dt_cal_begin(uint8_t range) {
     strcpy(dt_cal_name, dt_cal_ranges[range].name);
   } else {
     dt_view_range(dt_band, &lo, &hi);
-    strcpy(dt_cal_name, dt_bands[dt_band].name);
+    strcpy(dt_cal_name, dt_band_name(dt_band));
   }
   set_sweep_points(SWEEP_POINTS_MAX);
   set_sweep_frequency(ST_START, lo);
@@ -1354,7 +1364,7 @@ static int dt_list_len(void) {
     case V_MENU:      return M_COUNT;
     case V_ADV:       return A_COUNT;
     case V_MULTI:     return U.multi_n;
-    case V_GROUPS:    return DT_GROUPS;
+    case V_GROUPS:    return DT_GROUPS + 1;
     case V_BANDS:     return dt_groups[U.group].count;
     case V_CAL_SETUP: return dt_band >= 0 ? DT_CAL_PRESETS + 1 : DT_CAL_PRESETS;
     case V_SETTINGS:  return S_COUNT;
@@ -1433,7 +1443,10 @@ static void dt_back(void) {
     case V_ABOUT:     dt_go(V_SETTINGS, S_ABOUT); break;
     case V_SAVED:     dt_go(V_MENU, M_SAVED); break;
     case V_TUNE:      dt_go(V_MENU, M_TUNE); break;
-    case V_KEYPAD:    dt_go(U.kp_target ? V_CHECK : V_TUNE, 0); break;
+    case V_KEYPAD:
+      if (U.kp_target >= DT_KP_LO) dt_go(V_GROUPS, DT_GROUP_CUSTOM);
+      else dt_go(U.kp_target ? V_CHECK : V_TUNE, 0);
+      break;
     case V_CHART:                                  // back to the menu it was opened from
       if (U.chart_adv) dt_go(V_ADV, U.chart == DT_CHART_RX ? A_RX : A_SMITH);
       else             dt_go(V_MENU, M_SWR);
@@ -1470,7 +1483,7 @@ static void dt_open_band(int b) {
   U.cmp_seq = 0;
   if (dt_band_cal_slot(b) < 0) {                   // no calibration covers it: calibrate first
     dt_band = b;
-    int sel = 3;
+    int sel = DT_CAL_PRESETS;                      // This band only, unless a preset covers it
     for (int i = 0; i < DT_CAL_PRESETS; i++)
       if (dt_band_lo(b) >= dt_cal_ranges[i].lo && dt_band_hi(b) <= dt_cal_ranges[i].hi) { sel = i; break; }
     dt_go(V_CAL_SETUP, sel);
@@ -1485,7 +1498,7 @@ static void dt_open_band(int b) {
 // frequency. A band with no calibration still opens, showing NO CAL and a CAL key. The amateur bands (HF and VHF/UHF) are one chain, so 10m
 // steps up to 6m; LoRa and the other services each step among themselves.
 static int dt_band_step_target(int dir) {
-  if (dt_band < 0) return -1;
+  if (dt_band < 0 || dt_band == DT_BAND_CUSTOM) return -1;   // Custom has no neighbours
   int first, end;
   if (dt_band < DT_BAND_LORA_FIRST)     { first = DT_BAND_HF_FIRST;   end = DT_BAND_LORA_FIRST; }
   else if (dt_band < DT_BAND_SVC_FIRST) { first = DT_BAND_LORA_FIRST; end = DT_BAND_SVC_FIRST; }
@@ -1633,9 +1646,15 @@ static void dt_kp_open(void) {
 }
 // The same keypad from Antenna Check: the typed frequency becomes the TARGET (issue #68)
 static void dt_kp_open_target(void) {
-  U.kp[0] = 0; U.kp_err = NULL; U.kp_target = 1;
+  U.kp[0] = 0; U.kp_err = NULL; U.kp_target = DT_KP_TARGET;
   dt_go(V_KEYPAD, 0);
 }
+// ...and from BANDS > Custom: its START, then its STOP
+static void dt_kp_open_custom(uint8_t which) {
+  U.kp[0] = 0; U.kp_err = NULL; U.kp_target = which;
+  dt_go(V_KEYPAD, 0);
+}
+static void dt_open_band(int b);
 
 static void dt_kp_press(char c) {
   int n = strlen(U.kp);
@@ -1663,6 +1682,24 @@ static freq_t dt_kp_value(uint32_t unit) {
 
 static void dt_kp_enter(uint32_t unit) {
   freq_t f = dt_kp_value(unit);
+  if (U.kp_target >= DT_KP_LO) {                   // Custom band: START, then STOP
+    bool lo = U.kp_target == DT_KP_LO;
+    if (!U.kp[0]) f = lo ? dt_custom_lo : dt_custom_hi;   // nothing typed: keep it
+    if (f < DT_KP_MIN || f > FREQUENCY_MAX) {
+      U.kp_err = f && f < DT_KP_MIN ? "Too low: 10 kHz or more" : f ? "Too high for this unit" : "Type a frequency";
+      U.dirty = true;
+      return;
+    }
+    if (lo) { dt_kp_open_custom(DT_KP_HI); U.kp_lo = f; return; }
+    if (f <= U.kp_lo) { U.kp_err = "STOP must be above START"; U.dirty = true; return; }
+    if (U.kp_lo != dt_custom_lo || f != dt_custom_hi || DT_BAND_NUM != DT_BAND_CUSTOM + 1) {
+      dt_custom_lo = U.kp_lo; dt_custom_hi = f;
+      DT_SET_BAND(DT_BAND_CUSTOM + 1);
+      dt_save_config();                            // one write: dt_open_band finds the band already saved
+    }
+    dt_open_band(DT_BAND_CUSTOM);                  // Antenna Check, or Calibrate if nothing covers it
+    return;
+  }
   if (U.kp_target) {                               // Antenna Check's TARGET: anywhere in the sweep on screen
     if (!U.kp[0]) { dt_go(V_CHECK, 0); return; }   // nothing typed: back unchanged
     if (f < frequency0 || f > frequency1) { U.kp_err = "Outside this band's sweep"; U.dirty = true; return; }
@@ -1735,6 +1772,7 @@ static void dt_select(void) {
     if (U.sel < U.multi_n) dt_open_band(dt_groups[U.multi_group].first + U.sel);
     break;
   case V_GROUPS: {
+    if (U.sel == DT_GROUP_CUSTOM) { dt_kp_open_custom(DT_KP_LO); break; }   // type its limits first
     U.group = U.sel;
     int sel = 0;
     if (dt_band >= dt_groups[U.group].first && dt_band < dt_groups[U.group].first + dt_groups[U.group].count)
@@ -1865,7 +1903,7 @@ static void dt_key(int k) {
     if (k == 3) dt_band_step(1);
     if (k == 4) {
       if (!dt_cal_ok()) {                           // CAL: calibrate this band's range
-        int sel = dt_band >= 0 ? 3 : 0;
+        int sel = dt_band >= 0 ? DT_CAL_PRESETS : 0;   // This band only, unless a preset covers it
         for (int i = 0; dt_band >= 0 && i < DT_CAL_PRESETS; i++)
           if (dt_band_lo(dt_band) >= dt_cal_ranges[i].lo && dt_band_hi(dt_band) <= dt_cal_ranges[i].hi) { sel = i; break; }
         dt_go(V_CAL_SETUP, sel);
@@ -1948,7 +1986,7 @@ static void dt_key(int k) {
     break;
   case V_KEYPAD:
     if (k == 0) dt_back();
-    else if (U.kp_target) {                        // BACK, RESET, kHz, MHz
+    else if (U.kp_target == DT_KP_TARGET) {        // BACK, RESET, kHz, MHz
       if (k == 1) { dt_mode_apply(); dt_go(V_CHECK, 0); }
       if (k == 2) dt_kp_enter(1000);
       if (k == 3) dt_kp_enter(1000000);

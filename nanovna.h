@@ -1034,6 +1034,12 @@ typedef struct {
 #else
 #define DT_BAND_COUNT     24
 #endif
+// A Custom band after the table, with limits typed in on the number pad. Kept in
+// the config page right after config_t (data_storage.c); 0 = not set yet.
+#define DT_BAND_CUSTOM    DT_BAND_COUNT
+extern freq_t dt_custom_lo, dt_custom_hi;
+void dt_band_view(int b, freq_t *start, freq_t *stop);   // the sweep a band is shown with
+const char *dt_band_name(int b);                         // dt_bands[b].name, or "Custom"
 // Menu groups (index ranges in dt_bands)
 #define DT_BAND_HF_FIRST    0   // 160m .. 10m
 #define DT_BAND_VU_FIRST   10   // 6m, 2m, 1.25m, 70cm, 33cm, 23cm

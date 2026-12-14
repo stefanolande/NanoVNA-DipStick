@@ -70,3 +70,7 @@
 70_keys_theme3 081e1690132ef522
 71_keys_theme4 78e122efae232680
 72_cal_not_saved a8ced6eee814dcba
+73_custom_groups c51914d980bf0b1d
+74_custom_start d6cfd22bda430b10
+75_custom_cal_setup 4b79acd6c221bb57
+76_custom_check 255623971ffa486b

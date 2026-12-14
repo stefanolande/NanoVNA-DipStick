@@ -91,6 +91,10 @@ extern int8_t dt_itu;
 freq_t dt_band_lo(int b);
 freq_t dt_band_hi(int b);
 freq_t dt_band_center(int b);
+#define DT_BAND_CUSTOM    DT_BAND_COUNT        // limits typed in (nanovna.h)
+extern freq_t dt_custom_lo, dt_custom_hi;
+void dt_band_view(int b, freq_t *start, freq_t *stop);
+const char *dt_band_name(int b);
 
 typedef struct {
   freq_t _cal_frequency0, _cal_frequency1, _frequency0, _frequency1;
@@ -394,6 +398,67 @@ static void help_pages(void) {
   }
 }
 
+
+// Custom band: limits typed in from BANDS, calibrated with This band only (every build)
+static void custom_band_tests(void) {
+  printf("Custom band: limits typed in, and its own calibration\n");
+#ifdef DT_V2
+  const int cs = DT_CAL_BAND_SLOT;                 // This band only: the last slot
+#else
+  const int cs = 3 + (DT_BAND_CUSTOM & 3);         // This band only: slots 3 to 6, by band
+#endif
+  DT_CFG_FLAGS &= (uint8_t)~DT_FLAG_ROT_ALT; dt_apply_rotation();   // taps land as on an upright screen
+  attached = PART_ANTENNA; n_res = 1; res[0] = (typeof(res[0])){37.5e6, 55, 12};   // an antenna for 37.5 MHz
+  dt_go(V_GROUPS, DT_GROUP_CUSTOM); dt_build_model(); dt_render(); shot("custom_groups");
+  expect("BANDS lists Custom after the groups, asking for its limits", M.n_items == DT_GROUPS + 1 &&
+         !strcmp(M.items[DT_GROUP_CUSTOM].label, "Custom") && !strcmp(M.items[DT_GROUP_CUSTOM].value, "type limits"));
+  dt_select(); dt_build_model();
+  expect("Custom opens the number pad for START", U.view == V_KEYPAD && U.kp_target == DT_KP_LO && !strcmp(M.title, "CUSTOM: START"));
+  dt_render(); shot("custom_start");
+  keyl("MHz"); expect("nothing typed and nothing set: refused", U.view == V_KEYPAD && U.kp_err);
+  strcpy(U.kp, "35"); keyl("MHz");
+  expect("START 35 MHz, now STOP", U.view == V_KEYPAD && U.kp_target == DT_KP_HI && U.kp_lo == 35000000);
+  strcpy(U.kp, "30"); keyl("MHz"); expect("a STOP under START is refused", U.view == V_KEYPAD && U.kp_err && !dt_custom_hi);
+  keyl("BACK"); expect("BACK goes to BANDS, on Custom", U.view == V_GROUPS && U.sel == DT_GROUP_CUSTOM);
+  dt_select(); strcpy(U.kp, "35000"); keyl("kHz");
+  int sv = config_saves;
+  strcpy(U.kp, "40"); keyl("MHz"); dt_build_model();
+  expect("35-40 MHz: saved once as the power-on band", dt_band == DT_BAND_CUSTOM && dt_custom_lo == 35000000 &&
+         dt_custom_hi == 40000000 && DT_BAND_NUM == DT_BAND_CUSTOM + 1 && config_saves == sv + 1);
+  expect("nothing covers it: Calibrate, on This band only", U.view == V_CAL_SETUP && U.sel == DT_CAL_PRESETS &&
+         !strcmp(M.items[DT_CAL_PRESETS].label, "This band only") && !strcmp(M.items[DT_CAL_PRESETS].value, "Custom"));
+  dt_render(); shot("custom_cal_setup");
+  dt_select();
+  expect("its calibration sweeps the band and half a band each side", U.view == V_CAL_STEP &&
+         frequency0 == 32500000 && frequency1 == 42500000 && !strcmp(dt_cal_name, "Custom"));
+  attached = PART_OPEN; push(); attached = PART_SHORT; push(); attached = PART_LOAD; push();
+  expect("saved to the band slot", U.view == V_CAL_DONE && slot_used[cs] && slots[cs]._cal_frequency0 == 32500000);
+  attached = PART_ANTENNA;
+  dt_open_check(); loop_once(); dt_build_model();
+  expect("Antenna Check on Custom, with its own calibration", U.view == V_CHECK && dt_cal_ok() &&
+         cal_frequency0 == 32500000 && frequency0 == 32500000 && frequency1 == 42500000 && !strcmp(M.band, "Custom"));
+  dt_render(); shot("custom_check");
+  expect("MODE stays on the band centre", dt_target_freq == 37500000 && dt_mode_cycle(1) == DT_MODE_BAND);
+  dt_band_step(1); expect("band up: Custom has no neighbour, stays", dt_band == DT_BAND_CUSTOM);
+  dt_band_step(-1); expect("band down: the same", dt_band == DT_BAND_CUSTOM);
+  expect("Tune Mode in the range uses it", dt_cal_slot_for(37000000, 37000000) == cs);
+  sv = config_saves;
+  dt_go(V_GROUPS, DT_GROUP_CUSTOM); dt_select(); keyl("MHz"); keyl("MHz");
+  expect("nothing typed keeps both limits, with no flash write", U.view == V_CHECK && dt_custom_lo == 35000000 &&
+         dt_custom_hi == 40000000 && config_saves == sv);
+  dt_go(V_GROUPS, DT_GROUP_CUSTOM); dt_select(); strcpy(U.kp, "36"); keyl("MHz"); strcpy(U.kp, "39"); keyl("MHz");
+  expect("a narrower band inside it still uses that calibration", U.view == V_CHECK && cal_frequency0 == 32500000 &&
+         frequency0 == 34500000 && frequency1 == 40500000);
+  loop_once(); loop_once(); keyl("SAVE"); dt_build_model();
+  expect("SAVE keeps a Custom result, named Custom", U.view == V_SAVED && strstr(M.items[U.sel].label, "Custom"));
+  { freq_t a, b; freq_t lo = dt_custom_lo, hi = dt_custom_hi;
+    dt_custom_lo = FREQUENCY_MAX - 100000000; dt_custom_hi = FREQUENCY_MAX; dt_band_view(DT_BAND_CUSTOM, &a, &b);
+    expect("the view stops at the top of the unit's range", a == FREQUENCY_MAX - 150000000 && b == FREQUENCY_MAX);
+    dt_custom_lo = lo; dt_custom_hi = hi; }
+  res[0] = (typeof(res[0])){14.05e6, 60, 12};
+  dt_go(V_MENU, 0);
+}
+
 #ifdef DT_V2
 //------------------------------------------------------------------------------
 // NanoVNA V2_2 port (build with -DDT_V2): what differs from the H4
@@ -441,6 +506,7 @@ static int dt_sim_v2(void) {
   dt_go(V_ABOUT, 0); dt_build_model(); shot("v2_about");
   expect("About names the V2 port", strstr(M.version, "V2_2") != NULL);
   help_pages();
+  custom_band_tests();
 
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
@@ -662,6 +728,7 @@ static int dt_sim_fv2(void) {
   snap("fv2_about");
   dt_select_band(5); dt_band = 5; dt_go(V_MENU, M_CHECK); snap("fv2_menu");
   fv2_callsign();
+  custom_band_tests();
 
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;
@@ -1565,6 +1632,7 @@ int main(int argc, char **argv) {
     }
     attached = PART_ANTENNA;
   }
+  custom_band_tests();
   fails += golden_finish(argc, argv);
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);
   return fails != 0;

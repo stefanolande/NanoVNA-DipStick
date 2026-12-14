@@ -53,6 +53,14 @@ static uint32_t checksum(const void *start, size_t len) {
   return value;
 }
 
+#ifdef DT_BAND_CUSTOM
+// DipStick's Custom band limits. config_t has no bytes left, and growing it
+// would reset everyone's settings, so they go in the config page right after it,
+// written with it. Firmware that doesn't know them just leaves them out.
+#define DT_CUSTOM_MAGIC 0x444E4243u                       // "CBND"
+#define DT_CUSTOM_ADDR  (SAVE_CONFIG_ADDR + ((sizeof(config_t) + 3) & ~3u))
+#endif
+
 int config_save(void) {
   // Apply magic word and calculate checksum
   config.magic = CONFIG_MAGIC;
@@ -60,6 +68,12 @@ int config_save(void) {
 
   // write to flash
   flash_program_half_word_buffer((uint16_t*)SAVE_CONFIG_ADDR, (uint16_t*)&config, sizeof(config_t));
+#ifdef DT_BAND_CUSTOM
+  if (dt_custom_hi) {
+    uint32_t r[3] = {DT_CUSTOM_MAGIC ^ dt_custom_lo ^ dt_custom_hi, dt_custom_lo, dt_custom_hi};
+    flash_program_half_words((uint16_t*)DT_CUSTOM_ADDR, (uint16_t*)r, sizeof r);
+  }
+#endif
   return 0;
 }
 
@@ -70,6 +84,10 @@ int config_recall(void) {
     return -1;
   // duplicated saved data onto sram to be able to modify marker/trace
   memcpy(&config, src, sizeof(config_t));
+#ifdef DT_BAND_CUSTOM
+  const uint32_t *r = (const uint32_t*)DT_CUSTOM_ADDR;
+  if (r[0] == (DT_CUSTOM_MAGIC ^ r[1] ^ r[2]) && r[1] < r[2]) { dt_custom_lo = r[1]; dt_custom_hi = r[2]; }
+#endif
   return 0;
 }
 
