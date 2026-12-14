@@ -63,7 +63,7 @@ original NanoVNA-F builds.
   Calibrate does if no calibration covers it. Open Custom again to change the
   limits. Press kHz or MHz with nothing typed to keep a limit as it was.
 - **On screen.** The band is shown with half its width on each side, as the
-  preset bands are, within what the unit can sweep. MODE stays on the band
+  preset bands are, kept within what the unit can sweep. MODE stays on the band
   centre, since a Custom band has no band plan. BAND down and up skip Custom
   on Lite until it is set; on the H4 and the F builds they stay on it. SAVE
   keeps a Custom result like any other, named Custom.
@@ -77,12 +77,11 @@ original NanoVNA-F builds.
   Custom one, or a preset. Change the limits to a band the Custom calibration
   doesn't cover, and it falls back to a preset, or to NO CAL, whose CAL key
   opens Calibrate on it.
-- When the only calibration that covers a band stops short of the half band
-  shown on each side, the sweep now stops where that calibration ends. Past
-  that point the readings would be wrong. None of the preset bands reach that
-  far; a Custom band can. Bands without a preset that covers them now open
-  This band only under Calibrate (on the F builds the fourth preset was
-  picked).
+- If the only calibration that covers a Custom band stops short of the half
+  band shown on each side, the sweep stops where that calibration ends. Past
+  that point the readings would be wrong.
+- The preset bands work exactly as before: same sweep, same calibration
+  choice, same Calibrate row when nothing covers them.
 - The limits are kept in the settings page, right after the settings. The
   settings themselves don't change, so updating keeps them and your
   calibrations.

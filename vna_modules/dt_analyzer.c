@@ -73,7 +73,7 @@ static const struct { uint8_t band, region; freq_t lo, hi; } dt_edge_ov[] = {
 freq_t dt_target_freq = 0;   // 0 = use sweep center
 int8_t dt_band = -1;         // -1 = no band preset
 #ifdef DT_BAND_CUSTOM
-freq_t dt_custom_lo, dt_custom_hi;   // Lite's Custom band (0 = not set yet)
+freq_t dt_custom_lo, dt_custom_hi;   // the Custom band (0 = not set yet)
 #define DT_BAND_BAD(b) ((b) < 0 || (b) > DT_BAND_CUSTOM)
 #else
 #define DT_BAND_BAD(b) ((b) < 0 || (b) >= DT_BAND_COUNT)
@@ -763,13 +763,20 @@ int dt_cal_repair(void) {
 }
 #endif // !DT_V2
 
-// The sweep a band is shown with: half a band each side, within what the unit sweeps
-// (a Custom band can be typed close to either end). Lite's Custom calibration covers this.
+// The sweep a band is shown with: half a band each side. A Custom band's view is also kept
+// within what the unit sweeps, as it can be typed close to either end (the preset bands
+// stay as they always were). The Custom calibration covers this view.
 void dt_band_view(int b, freq_t *start, freq_t *stop) {
   freq_t lo = dt_band_lo(b), hi = dt_band_hi(b);
   freq_t margin = (hi - lo) / 2;
-  *start = lo < FREQUENCY_MIN + margin ? FREQUENCY_MIN : lo - margin;
-  *stop  = hi > FREQUENCY_MAX - margin ? FREQUENCY_MAX : hi + margin;
+  *start = lo - margin;
+  *stop  = hi + margin;
+#ifdef DT_BAND_CUSTOM
+  if (b == DT_BAND_CUSTOM) {
+    if (lo < FREQUENCY_MIN + margin) *start = FREQUENCY_MIN;
+    if (hi > FREQUENCY_MAX - margin) *stop  = FREQUENCY_MAX;
+  }
+#endif
 }
 
 // Returns saved slot that was loaded, or -1 if none matched
@@ -782,9 +789,10 @@ int dt_select_band(int b) {
   if (slot < 0) {
     slot = dt_find_cal_slot(lo, hi);
 #ifdef DT_BAND_CUSTOM
-    // Sweep only what that calibration covers. Past its ends the readings would use its end
-    // points' correction, and be wrong (a Custom band can sit near a calibration's edge).
-    const properties_t *p = slot >= 0 ? get_properties(slot) : NULL;
+    // Custom band: sweep only what that calibration covers. Past its ends the readings would use
+    // its end points' correction, and be wrong; a Custom band can sit near a calibration's edge.
+    // (The preset bands are left as they always were.)
+    const properties_t *p = slot >= 0 && b == DT_BAND_CUSTOM ? get_properties(slot) : NULL;
     if (p) {
       if (start < p->_cal_frequency0) start = p->_cal_frequency0;
       if (stop  > p->_cal_frequency1) stop  = p->_cal_frequency1;
