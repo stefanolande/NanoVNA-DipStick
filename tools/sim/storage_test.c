@@ -28,6 +28,11 @@ void flash_program_half_word_buffer(uint16_t *dst, uint16_t *data, uint16_t size
   memcpy(dst, data, size);
   writes++;
 }
+void flash_program_half_words(uint16_t *dst, uint16_t *data, uint16_t size) {
+  for (unsigned i = 0; i < size / 2u; i++) dst[i] &= data[i];   // like flash: bits only go 1 -> 0
+  writes++;
+}
+freq_t dt_custom_lo, dt_custom_hi;   // (dt_analyzer.c in the firmware)
 
 #include "../../data_storage.c"
 
@@ -100,6 +105,17 @@ int main(void) {
   memset(&config, 0, sizeof config);
   expect("config saves and loads", config_recall() == 0 && config._xtal_freq == 26000000);
   expect("saving config leaves the slots alone", get_properties(SAVEAREA_MAX - 1) != NULL);
+  expect("no Custom band saved yet: it stays unset", dt_custom_hi == 0);
+  dt_custom_lo = 3500000; dt_custom_hi = 3900000;
+  config_save();
+  dt_custom_lo = dt_custom_hi = 0; memset(&config, 0, sizeof config);
+  expect("Custom band saves and loads with the config", config_recall() == 0 && config._xtal_freq == 26000000 &&
+         dt_custom_lo == 3500000 && dt_custom_hi == 3900000);
+  dt_custom_lo = 100000000; dt_custom_hi = 110000000;
+  config_save();                                 // a second save rewrites the page: no stale bits
+  dt_custom_lo = dt_custom_hi = 0;
+  expect("a changed Custom band saves over the old one", config_recall() == 0 && dt_custom_lo == 100000000 && dt_custom_hi == 110000000);
+  expect("the Custom band sits inside the config page", DT_CUSTOM_ADDR + 12 <= SAVE_CONFIG_ADDR + SAVE_CONFIG_SIZE);
 
   printf("6. Erase all\n");
   clear_all_config_prop_data();

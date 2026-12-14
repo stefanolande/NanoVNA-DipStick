@@ -56,9 +56,16 @@ void flash_erase_pages(uint32_t page_address, uint32_t size)
 
 void flash_program_half_word_buffer(uint16_t* dst, uint16_t *data, uint16_t size)
 {
-  uint32_t i;
   // unlock, and erase flash pages for buffer (aligned to FLASH_PAGESIZE)
   flash_erase_pages((uint32_t)dst, size);
+  flash_program_half_words(dst, data, size);
+}
+
+// Program without erasing: dst must still be erased (just after a
+// flash_program_half_word_buffer on the same page, which leaves flash unlocked)
+void flash_program_half_words(uint16_t* dst, uint16_t *data, uint16_t size)
+{
+  uint32_t i;
   // Save buffer
   __IO uint16_t* p = dst;
   for (i = 0; i < size/sizeof(uint16_t); i++){

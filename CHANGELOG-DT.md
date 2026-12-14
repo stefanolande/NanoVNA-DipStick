@@ -52,6 +52,40 @@
   the menus, Multi-band Scan, Saved Results, Cable Check, Coax Test and Touch
   calibration.
 
+## Custom band, every build (not released yet)
+A band with limits you type in, for antennas outside the preset bands. In the
+next DipStick Lite, the next H4 version, and the NanoVNA-F V2, F V3 and
+original NanoVNA-F builds.
+
+- **Choosing it.** Lite: the last row under BANDS. H4 and the F builds: the
+  fifth row under BANDS, after the four groups. Type the START, press kHz or
+  MHz, then do the same for the STOP. Antenna Check then opens on it, or
+  Calibrate does if no calibration covers it. Open Custom again to change the
+  limits. Press kHz or MHz with nothing typed to keep a limit as it was.
+- **On screen.** The band is shown with half its width on each side, as the
+  preset bands are, kept within what the unit can sweep. MODE stays on the band
+  centre, since a Custom band has no band plan. BAND down and up skip Custom
+  on Lite until it is set; on the H4 and the F builds they stay on it. SAVE
+  keeps a Custom result like any other, named Custom.
+- **Calibrating it.** Lite: a fifth row, Custom, under Calibrate. It goes into
+  the fifth calibration slot, which none of the presets use. A calibration
+  brought over from the stock firmware may be there, and calibrating Custom
+  replaces it, as each preset replaces whatever is in its own slot. H4 and the
+  F builds: This band only, as for any band. On the H4 that slot is shared with
+  other bands (slots 3 to 6, by band), as before.
+- **Which calibration it uses.** Whichever fits best, as for every band: the
+  Custom one, or a preset. Change the limits to a band the Custom calibration
+  doesn't cover, and it falls back to a preset, or to NO CAL, whose CAL key
+  opens Calibrate on it.
+- If the only calibration that covers a Custom band stops short of the half
+  band shown on each side, the sweep stops where that calibration ends. Past
+  that point the readings would be wrong.
+- The preset bands work exactly as before: same sweep, same calibration
+  choice, same Calibrate row when nothing covers them.
+- The limits are kept in the settings page, right after the settings. The
+  settings themselves don't change, so updating keeps them and your
+  calibrations.
+
 ## DipStick Lite 0.16 (2.8" NanoVNA-H)
 - **MENU and BACK are the last key, at the bottom right**, as on the H4 since
   DT-1.16 (issue #100, asked for by mikepesh). The main action is the key just

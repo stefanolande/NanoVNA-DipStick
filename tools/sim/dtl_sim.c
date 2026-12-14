@@ -74,6 +74,10 @@ static void apply_VNA_mode(int idx, int op) { if (idx == VNA_MODE_CONNECTION && 
 
 typedef struct { freq_t lo, hi; const char *name; } dt_band_t;
 #define DT_BAND_COUNT     26
+#define DT_BAND_CUSTOM    DT_BAND_COUNT
+extern freq_t dt_custom_lo, dt_custom_hi;
+void dt_band_view(int b, freq_t *start, freq_t *stop);
+const char *dt_band_name(int b);
 #define DT_BAND_HF_FIRST    0
 #define DT_BAND_VU_FIRST   10
 #define DT_BAND_LORA_FIRST 16
@@ -998,6 +1002,79 @@ int main(int argc, char **argv) {
     expect("a real short at 12 m is still refused at the open step", L.cx_err == L_CX_SHORTED);
     cab_end = 1; L.cx_step = 0;
     attached = PART_ANTENNA; l_go(LV_MENU, 0);
+  }
+  printf("14. Custom band: limits typed in, and its own calibration\n");
+  {
+#define KP(str) do { for (const char *q = (str); *q; q++) for (int i = 0; i < 12; i++) if (l_kp_keys[i] == *q) \
+      tap((i % 3) * (L_W / 3) + 40, L_KP_Y + (i / 3) * L_KP_ROW_H + 10); } while (0)
+    attached = PART_ANTENNA;
+    expect("no Custom band yet, no Custom calibration", !dt_custom_hi && !slot_used[L_CAL_CUSTOM_SLOT]);
+    expect("HF ALL is calibrated (the tests above)", dt_cal_slot_for(1500000, 31000000) == 0);
+    l_go(LV_BANDS, DT_BAND_CUSTOM);
+    expect("BANDS ends with Custom, asking for its limits", l_list_len() == DT_BAND_COUNT + 1 &&
+           !strcmp(l_band_label(DT_BAND_CUSTOM), "Custom") && !strcmp(l_band_value(DT_BAND_CUSTOM), "TYPE LIMITS"));
+    screen("custom_bands");
+    l_open_band(DT_BAND_COUNT - 1); l_go(LV_CHECK, 0); keyl("BAND+");
+    expect("BAND+ steps over a Custom band not set yet", dt_band == 0);
+    keyl("BAND-"); expect("...and so does BAND-", dt_band == DT_BAND_COUNT - 1);
+    l_go(LV_BANDS, DT_BAND_CUSTOM); push();
+    expect("OPEN on Custom: the number pad, for START", L.view == LV_KEYPAD && L.kp_target == L_KP_LO);
+    screen("custom_start");
+    KP("25"); keyl("MHz"); expect("START 25 MHz, now STOP", L.view == LV_KEYPAD && L.kp_target == L_KP_HI && L.kp_lo == 25000000);
+    screen("custom_stop");
+    KP("20"); keyl("MHz"); expect("a STOP under START is refused, with a reason", L.view == LV_KEYPAD && L.kp_err && !dt_custom_hi);
+    screen("custom_stop_refused");
+    int sv = config_saves;
+    KP("<<31"); keyl("MHz");
+    expect("25-31 MHz: Antenna Check opens on Custom", L.view == LV_CHECK && dt_band == DT_BAND_CUSTOM &&
+           dt_custom_lo == 25000000 && dt_custom_hi == 31000000 && !strcmp(l_menu_value(LM_CHECK), "Custom"));
+    expect("saved once, as the power-on band", config_saves == sv + 1 && (L_CFG_BAND & 0x1F) == DT_BAND_CUSTOM + 1);
+    expect("HF ALL covers it, and the sweep stops at its end, 31 MHz (not 34)",
+           l_cal_ok() && cal_frequency0 == 1500000 && frequency0 == 22000000 && frequency1 == 31000000);
+    expect("the MODE stays on the band centre", dt_target_freq == 28000000 && dt_mode_cycle(1) == DT_MODE_BAND);
+    loop_once(); loop_once(); screen("custom_check");
+    keyl("BAND+"); expect("BAND+ from Custom wraps to the first band", dt_band == 0);
+    keyl("BAND-"); expect("BAND- from the first band goes to Custom once it is set", dt_band == DT_BAND_CUSTOM);
+    // 35-40 MHz: between HF ALL and VHF/UHF, nothing covers it
+    l_go(LV_BANDS, DT_BAND_CUSTOM); push(); KP("35000"); keyl("kHz"); KP("40"); keyl("MHz");
+    expect("35-40 MHz: NO CAL", L.view == LV_CHECK && dt_band == DT_BAND_CUSTOM && !l_cal_ok() &&
+           dt_band_cal_slot(DT_BAND_CUSTOM) < 0 && strstr(l_band_value(DT_BAND_CUSTOM), "NO CAL"));
+    keyl("CAL"); expect("CAL opens Calibrate on Custom", L.view == LV_CAL_SETUP && L.sel == L_CAL_CUSTOM && l_list_len() == 5);
+    expect("Custom's range is the sweep it is shown with", !strcmp(l_cal_value(L_CAL_CUSTOM), "32500-42500 kHz"));
+    screen("custom_cal_setup");
+    push(); expect("Custom calibration sweeps 32.5-42.5 MHz", L.view == LV_CAL_STEP && frequency0 == 32500000 && frequency1 == 42500000);
+    screen("custom_cal_open");
+    attached = PART_OPEN; keyl("MEASURE"); attached = PART_SHORT; keyl("MEASURE"); attached = PART_LOAD; keyl("MEASURE");
+    expect("saved to the fifth slot, the presets' slots untouched", L.view == LV_CAL_DONE && !L.cal_bad &&
+           slot_used[L_CAL_CUSTOM_SLOT] && slots[L_CAL_CUSTOM_SLOT]._cal_frequency0 == 32500000 && slots[0]._cal_frequency0 == 1500000);
+    screen("custom_cal_done");
+    attached = PART_ANTENNA; l_open_band(5); keyl("CHECK");
+    expect("CHECK opens Custom, on its own calibration", L.view == LV_CHECK && dt_band == DT_BAND_CUSTOM && l_cal_ok() &&
+           cal_frequency0 == 32500000 && frequency0 == 32500000 && frequency1 == 42500000);
+    expect("BANDS shows Custom calibrated", !strcmp(l_band_value(DT_BAND_CUSTOM), "35000-40000 kHz"));
+    expect("Tune Mode in the range uses it", dt_cal_slot_for(37000000, 37000000) == L_CAL_CUSTOM_SLOT);
+    expect("20m keeps HF ALL", dt_band_cal_slot(5) == 0);
+    sv = config_saves;
+    l_go(LV_BANDS, DT_BAND_CUSTOM); push(); keyl("MHz"); keyl("MHz");
+    expect("nothing typed keeps both limits, with no flash write", L.view == LV_CHECK && dt_custom_lo == 35000000 &&
+           dt_custom_hi == 40000000 && config_saves == sv);
+    l_go(LV_BANDS, DT_BAND_CUSTOM); push(); KP("36"); keyl("MHz"); KP("39"); keyl("MHz");
+    expect("a narrower band inside it still uses the Custom calibration", l_cal_ok() && cal_frequency0 == 32500000 &&
+           frequency0 == 34500000 && frequency1 == 40500000);
+    l_go(LV_BANDS, DT_BAND_CUSTOM); push(); KP("10"); keyl("MHz"); KP("12"); keyl("MHz");
+    expect("10-12 MHz: back on HF ALL, whole view", l_cal_ok() && cal_frequency0 == 1500000 && frequency0 == 9000000 && frequency1 == 13000000);
+    { freq_t a, b; freq_t lo = dt_custom_lo, hi = dt_custom_hi;
+      dt_custom_lo = 2600000000U; dt_custom_hi = 2700000000U; dt_band_view(DT_BAND_CUSTOM, &a, &b);
+      expect("the view stops at the top of the unit's range", a == 2550000000U && b == FREQUENCY_MAX);
+      dt_custom_lo = 20000; dt_custom_hi = 2000000; dt_band_view(DT_BAND_CUSTOM, &a, &b);
+      expect("...and at the bottom", a == FREQUENCY_MIN && b == 2990000);
+      dt_custom_hi = 0; l_go(LV_CAL_SETUP, L_CAL_CUSTOM);
+      expect("Calibrate lists Custom as not set", !strcmp(l_cal_value(L_CAL_CUSTOM), "SET BAND"));
+      push(); expect("...and START asks for the band first", L.view == LV_KEYPAD && L.kp_target == L_KP_LO);
+      keyl("BACK"); expect("BACK from it goes to BANDS, on Custom", L.view == LV_BANDS && L.sel == DT_BAND_CUSTOM);
+      dt_custom_lo = lo; dt_custom_hi = hi; }
+    l_go(LV_MENU, 0);
+#undef KP
   }
   fails += golden_finish(argc, argv);
   printf("\n%s: %d failure(s)\n", fails ? "FAILED" : "ALL PASSED", fails);

@@ -194,6 +194,10 @@ and DipStick Lite comes up on the screen.
    **VHF/UHF** the same way. About a minute each. Readings aren't trustworthy
    until the range you are using is calibrated.
 
+For an antenna outside the preset bands, open **Custom**, the last row under
+*BANDS*, and type its START and STOP. If Antenna Check shows NO CAL, press
+**CAL**: it opens Calibrate on **Custom**, which calibrates that range.
+
 That's it. Pick a band in Antenna Check and connect an antenna.
 
 ---
